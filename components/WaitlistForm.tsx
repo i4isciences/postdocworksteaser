@@ -194,7 +194,8 @@ export function WaitlistForm() {
       institution: read("institution"),
       country: read("country"),
       city: read("city"),
-      feedback: read("feedback"),
+      // "Who sent you?" travels with the feedback, so it is saved and shown in the alert email without a database change
+      feedback: [read("whoSent") && `Invited by: ${read("whoSent")}`, read("feedback")].filter(Boolean).join(". "),
     };
     const consent = (form.elements.namedItem("consent_given") as HTMLInputElement | null)?.checked === true;
     const emailOk = (form.elements.namedItem("consent_email") as HTMLInputElement | null)?.checked === true;
@@ -410,6 +411,10 @@ export function WaitlistForm() {
           </div>
         )}
       </div>
+      <label>
+        <span>Who sent you?</span>
+        <input name="whoSent" defaultValue="" placeholder="Optional: a colleague's name" maxLength={80} autoComplete="off" />
+      </label>
       <div style={{ display: "grid", gap: "7px" }}>
         <label>
           <span>Feedback &amp; suggestions</span>
