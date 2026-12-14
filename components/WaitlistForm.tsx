@@ -3,9 +3,9 @@
 import { ArrowRight, ExternalLink } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ArchSuccess } from "@/components/ArchSuccess";
-import { COUNTRIES } from "@/lib/waitlist/countries";
+import { WaitlistDetails } from "@/components/WaitlistDetails";
 import { captureAttribution, readAttribution } from "@/lib/waitlist/adTags";
-import { EMAIL_CONSENT_TEXT, WHATSAPP_CONSENT_TEXT, WHATSAPP_ENABLED, toE164 } from "@/lib/waitlist/consent";
+import { WHATSAPP_CONSENT_TEXT, WHATSAPP_ENABLED, toE164 } from "@/lib/waitlist/consent";
 
 function LinkedInIcon({ size = 16 }: { size?: number }) {
   return (
@@ -129,7 +129,7 @@ export function WaitlistForm() {
   const [waConsent, setWaConsent] = useState(false);
   const [waError, setWaError] = useState("");
   const [consentGiven, setConsentGiven] = useState(false); // Box 1 (required)
-  const [emailConsent, setEmailConsent] = useState(false); // Box 2 (optional)
+  const [detailsToken, setDetailsToken] = useState<string | null>(null);
   const [state, setState] = useState<FormState>("idle");
   const [message, setMessage] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -189,24 +189,16 @@ export function WaitlistForm() {
     const values = {
       fullName: read("fullName"),
       email: read("email"),
-      careerStage: read("careerStage") || "Postdoc",
-      researchField: read("researchField"),
-      institution: read("institution"),
-      country: read("country"),
-      city: read("city"),
-      // "Who sent you?" travels with the feedback, so it is saved and shown in the alert email without a database change
-      feedback: [read("whoSent") && `Invited by: ${read("whoSent")}`, read("feedback")].filter(Boolean).join(". "),
+      careerStage: read("careerStage"),
     };
     const consent = (form.elements.namedItem("consent_given") as HTMLInputElement | null)?.checked === true;
-    const emailOk = (form.elements.namedItem("consent_email") as HTMLInputElement | null)?.checked === true;
 
     // Our own clear messages replace the browser's pop-up bubbles (easy to miss, and hidden in some browsers).
     const found: Record<string, string> = {};
     if (values.fullName.length < 2) found.fullName = "Please enter your full name.";
     if (!values.email) found.email = "Please enter your email address.";
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) found.email = "Please enter a valid email address.";
-    if (!values.country) found.country = "Please select your country.";
-    if (values.city.length < 2) found.city = "Please tell us your city.";
+    if (!values.careerStage) found.careerStage = "Please select your career stage.";
     if (!consent) found.consent = "Please tick the box to agree before joining.";
 
     // WhatsApp (only when switched on) is optional. Its box (Box 3) appears once a number is typed. A number is only
@@ -220,8 +212,7 @@ export function WaitlistForm() {
     const order: [string, string][] = [
       ["fullName", "wl-fullName"],
       ["email", "wl-email"],
-      ["country", "wl-country"],
-      ["city", "wl-city"],
+      ["careerStage", "wl-careerStage"],
       ["consent", "wl-terms"],
     ];
     const firstBad = order.find(([key]) => found[key]);
@@ -246,19 +237,19 @@ export function WaitlistForm() {
         body: JSON.stringify({
           ...values,
           consent_given: consent,
-          consent_email: emailOk,
           whatsapp_consent_given: WHATSAPP_ENABLED && Boolean(waTyped) && waConsent,
           whatsapp_number: WHATSAPP_ENABLED && waTyped && waConsent ? waE164 : "",
           ...readAttribution(),
           source: "eyewee-doc2postdoc-teaser",
         }),
       });
-      const result = (await response.json().catch(() => ({}))) as { error?: string };
+      const result = (await response.json().catch(() => ({}))) as { error?: string; detailsToken?: string };
       if (!response.ok) {
         console.error("Waitlist signup failed:", response.status, result.error);
         showMessage(result.error || ERROR_TEXT);
         return;
       }
+      setDetailsToken(result.detailsToken ?? null);
       setState("success");
     } catch (error) {
       console.error("Waitlist signup request failed:", error);
@@ -272,7 +263,8 @@ export function WaitlistForm() {
   if (state === "success") {
     return (
       <div className="teaser-form-success">
-        <ArchSuccess eyebrow="EARLY ACCESS" heading="You&apos;re on the list." message="We&apos;ve sent a confirmation to your email. If you ticked the news box, we&apos;ll email you when your field and region open. Otherwise, visit doc2postdoc.com anytime." />
+        <ArchSuccess eyebrow="EARLY ACCESS" heading="You&apos;re on the list." message="We&apos;ve sent a confirmation to your email. Visit doc2postdoc.com anytime." />
+        {detailsToken && <WaitlistDetails token={detailsToken} />}
         <div style={{ marginTop: "26px", textAlign: "left" }}>
           <SocialSubscribeBox />
         </div>
@@ -317,69 +309,29 @@ export function WaitlistForm() {
           {fieldError("email")}
         </label>
       </div>
-      <div className="teaser-form-grid">
+      <div className="teaser-form-grid" style={WHATSAPP_ENABLED ? { alignItems: "start" } : { gridTemplateColumns: "1fr" }}>
         <label>
-          <span>Career stage</span>
-          <select name="careerStage" defaultValue="Postdoc">
+          <span>Career stage <span style={{ color: "#d93829" }}>*</span></span>
+          <select
+            id="wl-careerStage"
+            name="careerStage"
+            defaultValue=""
+            onChange={() => clearError("careerStage")}
+            required
+            aria-required="true"
+            aria-invalid={Boolean(errors.careerStage)}
+            aria-describedby={errors.careerStage ? "err-careerStage" : undefined}
+          >
+            <option value="" disabled>
+              Select your career stage
+            </option>
             {careerStages.map((stage) => (
               <option key={stage} value={stage}>
                 {stage}
               </option>
             ))}
           </select>
-        </label>
-        <label>
-          <span>Research field</span>
-          <input name="researchField" defaultValue="" placeholder="Optional" />
-        </label>
-      </div>
-      <div className="teaser-form-grid" style={{ alignItems: "start" }}>
-        <label>
-          <span>Institution or ORCID iD</span>
-          <input name="institution" autoComplete="organization" defaultValue="" placeholder="Optional" maxLength={200} />
-        </label>
-        <label>
-          <span>Country <span style={{ color: "#d93829" }}>*</span></span>
-          <select
-            id="wl-country"
-            name="country"
-            autoComplete="country-name"
-            defaultValue=""
-            onChange={() => clearError("country")}
-            required
-            aria-required="true"
-            aria-invalid={Boolean(errors.country)}
-            aria-describedby={errors.country ? "err-country" : undefined}
-          >
-            <option value="" disabled>
-              Select your country
-            </option>
-            {COUNTRIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          {fieldError("country")}
-        </label>
-      </div>
-      <div className="teaser-form-grid" style={WHATSAPP_ENABLED ? { alignItems: "start" } : { gridTemplateColumns: "1fr" }}>
-        <label>
-          <span>City / metro area <span style={{ color: "#d93829" }}>*</span></span>
-          <input
-            id="wl-city"
-            name="city"
-            autoComplete="address-level2"
-            defaultValue=""
-            onChange={() => clearError("city")}
-            placeholder="City or nearest big city"
-            maxLength={100}
-            required
-            aria-required="true"
-            aria-invalid={Boolean(errors.city)}
-            aria-describedby={errors.city ? "err-city" : undefined}
-          />
-          {fieldError("city")}
+          {fieldError("careerStage")}
         </label>
         {WHATSAPP_ENABLED && (
           <div style={{ display: "grid", gap: "7px" }}>
@@ -411,27 +363,6 @@ export function WaitlistForm() {
           </div>
         )}
       </div>
-      <label>
-        <span>Who sent you?</span>
-        <input name="whoSent" defaultValue="" placeholder="Optional: a colleague's name" maxLength={80} autoComplete="off" />
-      </label>
-      <div style={{ display: "grid", gap: "7px" }}>
-        <label>
-          <span>Feedback &amp; suggestions</span>
-          <textarea
-            name="feedback"
-            defaultValue=""
-            placeholder="Optional"
-            rows={2}
-            maxLength={1500}
-            aria-describedby="wl-feedback-hint"
-          />
-        </label>
-        <p className="teaser-field-hint" id="wl-feedback-hint">
-          Please do not include sensitive personal information.
-        </p>
-      </div>
-      <SocialSubscribeBox />
       {/* Box 1 (required): the only box that unlocks the Join button */}
       <div className="teaser-consent-row">
         <input
@@ -461,19 +392,6 @@ export function WaitlistForm() {
         </label>
       </div>
       {fieldError("consent")}
-      {/* Box 2 (optional): news emails */}
-      <div className="teaser-consent-row">
-        <input
-          type="checkbox"
-          id="wl-email-consent"
-          name="consent_email"
-          checked={emailConsent}
-          onChange={(event) => setEmailConsent(event.target.checked)}
-        />
-        <label htmlFor="wl-email-consent" style={{ display: "inline", margin: 0 }}>
-          {EMAIL_CONSENT_TEXT}
-        </label>
-      </div>
       {/* Box 3 (optional): shown only once a WhatsApp number has been typed */}
       {WHATSAPP_ENABLED && waNumber.trim() && (
         <div className="teaser-consent-row consent-wa">

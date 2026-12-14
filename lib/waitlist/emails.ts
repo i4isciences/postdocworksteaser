@@ -68,9 +68,7 @@ SUBMISSION DETAILS:
 • Name: ${fullName}
 • Email: ${email}
 • Career Stage: ${careerStage}${fieldLine}
-• Country: ${country || "Not specified"}
-• City: ${city || "Not specified"}
-${institution ? `• Institution or ORCID iD: ${institution}\n` : ""}
+${country ? `• Country: ${country}\n` : ""}${city ? `• City: ${city}\n` : ""}${institution ? `• Institution or ORCID iD: ${institution}\n` : ""}
 You're on the early-access list
 Doc2Postdoc is not open yet. We're opening it step by step, and we'll only email you about it if you ticked the news box. You keep ownership of what you submit. Our Terms of Use and Privacy Policy explain how we use your information.
 
@@ -147,11 +145,8 @@ Unsubscribe: ${unsubscribeUrl}${MAILING_ADDRESS ? `\n${MAILING_ADDRESS}` : ""}`;
                     </tr>
                     ${researchField ? `<tr><td style="color:#6B768E;padding:3px 0;">Field:</td><td style="font-weight:600;padding:3px 0;">${h.researchField}</td></tr>` : ""}
                     ${institution ? `<tr><td style="color:#6B768E;padding:3px 0;">Institution or ORCID iD:</td><td style="font-weight:600;padding:3px 0;">${h.institution}</td></tr>` : ""}
-                    <tr>
-                      <td style="color:#6B768E;padding:3px 0;">Country:</td>
-                      <td style="font-weight:600;padding:3px 0;">${h.country || "—"}</td>
-                    </tr>
-                    <tr><td style="color:#6B768E;padding:3px 0;">City / Metro:</td><td style="font-weight:600;padding:3px 0;">${h.city || "—"}</td></tr>
+                    ${country ? `<tr><td style="color:#6B768E;padding:3px 0;">Country:</td><td style="font-weight:600;padding:3px 0;">${h.country}</td></tr>` : ""}
+                    ${city ? `<tr><td style="color:#6B768E;padding:3px 0;">City / Metro:</td><td style="font-weight:600;padding:3px 0;">${h.city}</td></tr>` : ""}
                   </table>
                 </div>
 
@@ -271,4 +266,31 @@ Time: ${utcStamp()}`;
 </html>`;
 
   return { subject, html, text };
+}
+
+/** Tells the team what someone added on the confirmation page, after their sign-up email. */
+export function buildDetailsNotificationEmail(d: {
+  email: string;
+  researchField: string;
+  institution: string;
+  country: string;
+  city: string;
+  feedback: string;
+  newsOptIn: boolean;
+}) {
+  const rows: [string, string][] = [
+    ["Email", d.email],
+    ["Research field", d.researchField],
+    ["Institution / ORCID iD", d.institution],
+    ["Country", d.country],
+    ["City", d.city],
+    ["Feedback", d.feedback],
+    ["News emails", d.newsOptIn ? "Yes" : ""],
+  ];
+  const filled = rows.filter(([, value]) => value);
+  return {
+    subject: `[Waitlist details] ${d.email}`,
+    text: `Details added after sign-up:\n\n${filled.map(([label, value]) => `${label}: ${value}`).join("\n")}\nTime: ${utcStamp()}`,
+    html: `<p>Details added after sign-up:</p><table>${filled.map(([label, value]) => `<tr><td><strong>${label}:</strong></td><td>${esc(value)}</td></tr>`).join("")}</table><p>${utcStamp()}</p>`,
+  };
 }

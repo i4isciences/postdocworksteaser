@@ -6,6 +6,8 @@ import { normalizeCountry } from "@/lib/waitlist/countries";
 import { AD_TAG_FIELDS } from "@/lib/waitlist/adTags";
 import { CONSENT_VERSION, EMAIL_CONSENT_TEXT, TERMS_CONSENT_TEXT, WHATSAPP_CONSENT_TEXT, WHATSAPP_ENABLED, toE164 } from "@/lib/waitlist/consent";
 import { buildWelcomeEmail, buildAdminNotificationEmail } from "@/lib/waitlist/emails";
+import { createDetailsToken } from "@/lib/waitlist/detailsToken";
+import { senderAddress, teamRecipients } from "@/lib/waitlist/sender";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CAREER_STAGES = new Set(["Postdoc", "PhD student", "Medical resident / fellow", "Faculty / PI", "Other"]);
@@ -20,7 +22,7 @@ export async function POST(request: Request) {
 
     const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    const careerStage = typeof body.careerStage === "string" && CAREER_STAGES.has(body.careerStage) ? body.careerStage : "Postdoc";
+    const careerStage = typeof body.careerStage === "string" && CAREER_STAGES.has(body.careerStage) ? body.careerStage : "";
     const researchField = typeof body.researchField === "string" ? body.researchField.trim() : "";
     const institution = typeof body.institution === "string" ? body.institution.trim() : "";
     // Only a real country name is kept (a stray character or number is rejected, never saved).
@@ -45,11 +47,9 @@ export async function POST(request: Request) {
     if (fullName.length < 2 || !emailPattern.test(email)) {
       return NextResponse.json({ success: false, error: "Please add your name and email so we know where to send your invite." }, { status: 400 });
     }
-    if (!country) {
-      return NextResponse.json({ success: false, error: "Please select your country from the list." }, { status: 400 });
-    }
-    if (city.length < 2) {
-      return NextResponse.json({ success: false, error: "Please tell us your city." }, { status: 400 });
+    // Country and city are optional: they are asked on the confirmation page.
+    if (!careerStage) {
+      return NextResponse.json({ success: false, error: "Please select your career stage." }, { status: 400 });
     }
     if (!consentGiven) {
       return NextResponse.json({ success: false, error: "Please accept the Terms of Use and Privacy Policy to continue." }, { status: 400 });
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
         career_stage: careerStage,
         research_field: researchField,
         institution,
-        city: city ? `${city}, ${country}` : country,
+        city: city && country ? `${city}, ${country}` : city,
         country,
         feedback,
         // Box 1: Terms of Use / Privacy Policy / 18+
@@ -79,12 +79,10 @@ export async function POST(request: Request) {
         consent_text: TERMS_CONSENT_TEXT,
         consent_text_version: CONSENT_VERSION,
         consent_at_utc: now,
-        // Box 2: news emails. The answer (yes or no) is always recorded with the time, the wording and the version.
-        // false = confirmation email only, no news emails.
+        // Box 2: news emails, now asked on the confirmation page. false = confirmation email only, no news emails.
+        // The time, wording and version are recorded only when the box was ticked.
         email_opt_in: emailConsent,
-        email_opt_in_at: now,
-        email_opt_in_text: EMAIL_CONSENT_TEXT,
-        email_opt_in_version: CONSENT_VERSION,
+        ...(emailConsent ? { email_opt_in_at: now, email_opt_in_text: EMAIL_CONSENT_TEXT, email_opt_in_version: CONSENT_VERSION } : {}),
         ...attribution,
         // Box 3: WhatsApp (only when a number was typed and its own box ticked)
         ...(waNumber
@@ -104,6 +102,8 @@ export async function POST(request: Request) {
         const patch: Record<string, unknown> = { ...row };
         delete patch.email;
         delete patch.full_name;
+        // a blank in this short form must never replace something they told us before
+        for (const [k, v] of Object.entries(patch)) if (v === "") delete patch[k];
         if (!emailConsent) for (const k of ["email_opt_in", "email_opt_in_at", "email_opt_in_text", "email_opt_in_version"]) delete patch[k];
         const updated = await updateConsent(supabase, email, patch);
         saved = updated.ok;
@@ -126,18 +126,8 @@ export async function POST(request: Request) {
     const apiKey = process.env.RESEND_API_KEY;
     if (apiKey) {
       const resend = new Resend(apiKey);
-      // Always send from the verified doc2postdoc.com sender. There is deliberately no fallback to another
-      // sender: a different From domain would fail DMARC alignment and land in spam.
-      const DEFAULT_FROM = "Doc2Postdoc <hello@doc2postdoc.com>";
-      const envFrom = (process.env.RESEND_FROM_EMAIL || "").trim();
-      // Safety net: only the verified doc2postdoc.com domain may send. A stale value in the environment
-      // (an old brand or domain) is ignored, because a different From domain would fail DMARC and land in junk.
-      const configuredFrom = /@doc2postdoc\.com>?$/i.test(envFrom) ? envFrom : DEFAULT_FROM;
-      if (envFrom && configuredFrom !== envFrom) console.warn("RESEND_FROM_EMAIL is not a @doc2postdoc.com address; using the default sender instead.");
-
-      const adminRecipients = Array.from(
-        new Set(["hello@doc2postdoc.com", process.env.WAITLIST_NOTIFY_EMAIL].filter(Boolean))
-      ) as string[];
+      const configuredFrom = senderAddress();
+      const adminRecipients = teamRecipients();
 
       const sendSafe = async (params: {
         from: string;
@@ -242,7 +232,8 @@ export async function POST(request: Request) {
         { status: 500 }
       );
     }
-    return NextResponse.json({ success: true });
+    // the pass for the optional questions on the confirmation page
+    return NextResponse.json({ success: true, detailsToken: createDetailsToken(email) });
   } catch (error) {
     console.error("Waitlist submission overall handler failed:", error);
     return NextResponse.json({ success: false, error: "We could not process that signup. Please try again." }, { status: 500 });
